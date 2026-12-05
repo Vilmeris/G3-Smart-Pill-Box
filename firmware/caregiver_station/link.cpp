@@ -4,13 +4,133 @@
 // =============================================================================
 #include "link.h"
 #include "config.h"
+
+// LINK_TIMER_RX = 0: SoftwareSerial (real board).
+// LINK_TIMER_RX = 1: the link pin is sampled by a Timer2 interrupt instead.
+//   Proteus' ATmega328P model never raises the pin-change interrupt that
+//   SoftwareSerial needs, so the Proteus hex files are built with
+//   -DLINK_TIMER_RX=1 (see proteus/hex/README.md).
+#ifndef LINK_TIMER_RX
+#define LINK_TIMER_RX 0
+#endif
+
+#if LINK_TIMER_RX
+
+namespace {
+  // ---- receiving: Timer2 samples the RX pin 4 times per bit ----
+  const uint8_t RX_RING_SIZE = 64;
+  volatile uint8_t rxRing[RX_RING_SIZE];
+  volatile uint8_t rxHead = 0;     // written by the interrupt
+  volatile uint8_t rxTail = 0;     // written by the main program
+  volatile uint8_t* rxPinReg;
+  uint8_t rxMask;
+  bool rxBusy = false;             // a byte is being received
+  uint8_t rxTick = 0;              // samples since the start bit was seen
+  uint8_t rxBits = 0;
+  uint8_t rxByte = 0;
+
+  // ---- sending: bits are written with interrupts off, like SoftwareSerial ----
+  volatile uint8_t* txPortReg;
+  uint8_t txMask;
+  const uint16_t TX_BIT_US = 1000000UL / LINK_BAUD - 1;   // -1 us for the loop itself
+
+  static_assert(F_CPU / 8 / (4UL * LINK_BAUD) <= 256, "LINK_BAUD too low for Timer2");
+
+  // Same functions as the SoftwareSerial object that link.cpp uses
+  struct TimerSerial {
+    void begin(uint32_t baud) {
+      pinMode(LINK_RX_PIN, INPUT_PULLUP);
+      pinMode(LINK_TX_PIN, OUTPUT);
+      digitalWrite(LINK_TX_PIN, HIGH);   // idle level
+      rxPinReg = portInputRegister(digitalPinToPort(LINK_RX_PIN));
+      rxMask = digitalPinToBitMask(LINK_RX_PIN);
+      txPortReg = portOutputRegister(digitalPinToPort(LINK_TX_PIN));
+      txMask = digitalPinToBitMask(LINK_TX_PIN);
+
+      uint8_t oldSREG = SREG;
+      cli();
+      TCCR2A = _BV(WGM21);                          // CTC mode, no output pins
+      TCCR2B = _BV(CS21);                           // prescaler 8 -> 2 MHz
+      TCNT2 = 0;
+      OCR2A = (uint8_t)(F_CPU / 8 / (4UL * baud) - 1);   // 4 interrupts per bit
+      TIMSK2 = _BV(OCIE2A);
+      SREG = oldSREG;
+    }
+
+    int available() {
+      return (uint8_t)(rxHead - rxTail + RX_RING_SIZE) % RX_RING_SIZE;
+    }
+
+    int read() {
+      if (rxHead == rxTail) return -1;
+      uint8_t b = rxRing[rxTail];
+      rxTail = (rxTail + 1) % RX_RING_SIZE;
+      return b;
+    }
+
+    void write(uint8_t b) {
+      uint8_t oldSREG = SREG;
+      cli();
+      *txPortReg &= ~txMask;                        // start bit
+      delayMicroseconds(TX_BIT_US);
+      for (uint8_t i = 0; i < 8; i++) {             // data bits, LSB first
+        if (b & 1) *txPortReg |= txMask;
+        else       *txPortReg &= ~txMask;
+        b >>= 1;
+        delayMicroseconds(TX_BIT_US);
+      }
+      *txPortReg |= txMask;                         // stop bit
+      delayMicroseconds(TX_BIT_US);
+      SREG = oldSREG;
+    }
+
+    void write(const uint8_t* data, size_t len) {
+      for (size_t i = 0; i < len; i++) write(data[i]);
+    }
+  };
+}
+
+// 4 samples per bit. The start bit is seen at tick 0 (0-1 sample after its
+// falling edge), so bit centres are at ticks 2 (start), 6, 10 ... 34 (data)
+// and 38 (stop).
+ISR(TIMER2_COMPA_vect) {
+  bool high = (*rxPinReg & rxMask) != 0;
+  if (!rxBusy) {
+    if (!high) { rxBusy = true; rxTick = 0; rxBits = 0; rxByte = 0; }
+    return;
+  }
+  rxTick++;
+  if (rxTick == 2) {                 // middle of the start bit
+    if (high) rxBusy = false;        // only a glitch
+    return;
+  }
+  if (rxTick < 6 || ((rxTick - 2) & 3) != 0) return;
+  if (rxBits < 8) {
+    rxByte >>= 1;
+    if (high) rxByte |= 0x80;
+    rxBits++;
+  } else {                           // stop bit
+    if (high) {
+      uint8_t next = (rxHead + 1) % RX_RING_SIZE;
+      if (next != rxTail) { rxRing[rxHead] = rxByte; rxHead = next; }
+    }
+    rxBusy = false;
+  }
+}
+
+#else
 #include <SoftwareSerial.h>
+#endif
 
 namespace {
   const uint8_t FRAME_START = 0xAA;
   const uint8_t MSG_SIZE = sizeof(Message);   // 14 bytes
 
+#if LINK_TIMER_RX
+  TimerSerial port;
+#else
   SoftwareSerial port(LINK_RX_PIN, LINK_TX_PIN);
+#endif
   MessageHandler handler = nullptr;
 
   // ---- receiving ----
