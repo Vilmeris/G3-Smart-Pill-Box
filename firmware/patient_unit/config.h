@@ -101,6 +101,10 @@ const uint8_t DEFAULT_MINUTE[3] = {0, 0, 0};
 const uint16_t VITAL_MEASURE_MS = 5000;   // finger must stay 5 s
 const uint8_t  HR_MIN_BPM = 40;           // potentiometer range
 const uint8_t  HR_MAX_BPM = 140;
+// Raw readings at the two ends of the pot (read them with CMD STATUS).
+// HR_MIN_BPM..HR_MAX_BPM is mapped onto this range; defaults keep the old behaviour.
+const int16_t  POT_RAW_LOW  = 0;
+const int16_t  POT_RAW_HIGH = 1023;
 const uint8_t  HR_ALARM_LOW  = 50;        // alarm limits (proposal: <50 or >120 bpm, SpO2 <92 %)
 const uint8_t  HR_ALARM_HIGH = 120;
 const uint8_t  SPO2_ALARM_LOW = 92;
