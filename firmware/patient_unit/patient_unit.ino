@@ -154,6 +154,15 @@ void readUsbCommands() {
         Serial.print(Lids::baseline(i));
         Serial.println(Lids::isOpen(i) ? F(", OPEN)") : F(", closed)"));
       }
+      Serial.print(F("[STATUS] Pot raw "));
+      Serial.print(Vitals::potRaw());
+      Serial.print(F(" -> HR "));
+      Serial.print(Vitals::heartRate());
+      Serial.print(F(" bpm (calib "));
+      Serial.print(POT_RAW_LOW);
+      Serial.print(F(".."));
+      Serial.print(POT_RAW_HIGH);
+      Serial.println(')');
     }
     handleCommand(m);
     Serial.println(F("[CMD] OK"));

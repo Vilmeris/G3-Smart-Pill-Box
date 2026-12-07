@@ -29,7 +29,8 @@ namespace Vitals {
   void begin();
   void update();               // call every loop (button debounce)
   bool fingerPresent();        // finger button held (debounced)
-  uint8_t heartRate();         // potentiometer mapped to 40..140 bpm
+  int potRaw();                // raw potentiometer reading 0..1023
+  uint8_t heartRate();         // POT_RAW_LOW..POT_RAW_HIGH mapped to HR_MIN_BPM..HR_MAX_BPM
   uint8_t spo2();              // 89 % if the low-SpO2 button is held, else 97..99 %
   bool abnormal(uint8_t hr, uint8_t spo2);
 }

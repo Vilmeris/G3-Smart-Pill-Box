@@ -172,8 +172,24 @@ namespace Vitals {
 
   bool fingerPresent() { return fingerStable; }
 
+  int potRaw() {
+    // Dummy read first: after the mux switches, the ADC sample capacitor still
+    // holds the voltage of the previous channel (the LDRs are read just before)
+    analogRead(PULSE_POT_PIN);
+    return analogRead(PULSE_POT_PIN);
+  }
+
   uint8_t heartRate() {
-    return map(analogRead(PULSE_POT_PIN), 0, 1023, HR_MIN_BPM, HR_MAX_BPM);
+    // Calibrated range; LOW may be larger than HIGH (pot wired the other way round)
+    int16_t lo = min(POT_RAW_LOW, POT_RAW_HIGH);
+    int16_t hi = max(POT_RAW_LOW, POT_RAW_HIGH);
+    if (lo == hi) { lo = 0; hi = 1023; }      // invalid calibration: use the full range
+    int16_t raw = potRaw();                   // read once (constrain() is a macro)
+    raw = constrain(raw, lo, hi);
+    long hr = (POT_RAW_LOW == POT_RAW_HIGH)
+              ? map(raw, 0, 1023, HR_MIN_BPM, HR_MAX_BPM)
+              : map(raw, POT_RAW_LOW, POT_RAW_HIGH, HR_MIN_BPM, HR_MAX_BPM);
+    return constrain(hr, HR_MIN_BPM, HR_MAX_BPM);
   }
 
   uint8_t spo2() {

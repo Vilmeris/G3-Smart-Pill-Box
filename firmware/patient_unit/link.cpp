@@ -191,6 +191,15 @@ namespace {
     ack.ackSeq = m.seq;
     writeFrame(ack);
 
+    // Heartbeats are sent once without waiting for an ACK and are harmless to
+    // handle twice, so they skip the duplicate check and do not overwrite
+    // lastHandledSeq (else a retried reliable message after a heartbeat
+    // would be handled a second time)
+    if (m.type == MSG_HEARTBEAT) {
+      if (handler) handler(m);
+      return;
+    }
+
     // Same seq as the last handled message = repeated frame, do not handle twice
     if (anyHandled && m.seq == lastHandledSeq) return;
     anyHandled = true;
